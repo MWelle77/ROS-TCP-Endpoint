@@ -189,18 +189,25 @@ class UnityTcpSender:
                 try:
                     item = local_queue.get(timeout=KEEPALIVE_INTERVAL_SEC)
                 except Empty:
+                    # The reader closed the connection while we waited: stop quietly
+                    if halt_event.is_set():
+                        break
                     # No queued data — send keepalive so Unity's reader doesn't time out
                     try:
                         conn.sendall(KEEPALIVE_BYTES)
                     except Exception as e:
-                        self.tcp_server.logerr("Keepalive send failed: {}".format(e))
+                        # After a disconnect the reader sets halt_event, then closes
+                        # the socket; a send in between fails harmlessly (Errno 9)
+                        if not halt_event.is_set():
+                            self.tcp_server.logerr("Keepalive send failed: {}".format(e))
                         break
                     continue
-    
+
                 try:
                     conn.sendall(item)
                 except Exception as e:
-                    self.tcp_server.logerr("Exception {}".format(e))
+                    if not halt_event.is_set():
+                        self.tcp_server.logerr("Exception {}".format(e))
                     break
         finally:
             halt_event.set()
